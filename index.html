@@ -289,37 +289,65 @@
             const actualTotalDrop = (1 - Math.pow(1 - gridRate / 100, n)) * 100;
 
             // 2. Determine max affordable units per grid (X)
-            let sumCostForOneUnit = 0;
-            let pricesCache = []; // Cache prices to ensure exact match later
+            let costOneLotEachGrid = 0;
+            let pricesCache = []; // Cache prices and lots data
             
             for (let i = 1; i <= n; i++) {
                 const exactPrice = price * Math.pow(1 - gridRate / 100, i);
                 const gridCents = Math.round(exactPrice * 100);
                 const gridUnitCost = gridCents * 10;
-                pricesCache.push({ cents: gridCents, unitCost: gridUnitCost });
-                sumCostForOneUnit += gridUnitCost;
+                pricesCache.push({ 
+                    grid: i, 
+                    cents: gridCents, 
+                    unitCost: gridUnitCost,
+                    baseLots: 0,
+                    extraLots: 0
+                });
+                costOneLotEachGrid += gridUnitCost;
             }
 
-            const unitsPerGrid = Math.floor(capital / sumCostForOneUnit);
+            // Calculate base fixed lots for every grid
+            const fixedLots = Math.floor(capital / costOneLotEachGrid);
+            let remainingCash = capital;
 
-            // 3. Generate Table Data & Handle Remainders dynamically
+            // Deduct cost of base lots
+            for (let i = 0; i < n; i++) {
+                pricesCache[i].baseLots = fixedLots;
+                remainingCash -= fixedLots * pricesCache[i].unitCost;
+            }
+
+            // 3. Allocate remaining cash prioritizing lowest prices (from grid n down to 1)
+            let allocatedExtra = true;
+            while (allocatedExtra) {
+                allocatedExtra = false;
+                for (let i = n - 1; i >= 0; i--) {
+                    if (remainingCash >= pricesCache[i].unitCost) {
+                        pricesCache[i].extraLots += 1;
+                        remainingCash -= pricesCache[i].unitCost;
+                        allocatedExtra = true;
+                    }
+                }
+            }
+
+            // 4. Generate Table Data & Handle Remainders dynamically
             let rows = [];
-            let remainCash = capital;
             let cumUnitsBought = 0;
             let cumAmountBought = 0;
+            let currentCash = capital;
             let lowestPrice = 0;
 
             // Grid 0 (Initial)
             rows.push({
                 grid: 0,
                 price: price,
-                gridRate: 0,
                 cumRate: 0,
-                buyUnits: '-',
+                baseLots: '-',
+                extraLots: '-',
+                actualLots: '-',
                 buyAmount: '-',
                 cumUnitsBought: 0,
                 cumAmountBought: 0,
-                remainCash: remainCash,
+                remainCash: currentCash,
                 avgCost: '-'
             });
 
@@ -327,17 +355,12 @@
                 const pData = pricesCache[i-1];
                 const displayPrice = pData.cents / 100;
                 lowestPrice = displayPrice;
-                const gridUnitCost = pData.unitCost;
                 
-                // Calculate how many units we can actually buy this grid
-                let targetBuyUnits = unitsPerGrid;
-                // Double check if remaining cash can cover target (failsafe for edge cases)
-                let maxAffordableUnits = Math.floor(remainCash / gridUnitCost);
-                let actualBuyUnits = Math.min(targetBuyUnits, maxAffordableUnits);
-
-                let actualCost = actualBuyUnits * gridUnitCost;
-                remainCash -= actualCost;
-                cumUnitsBought += actualBuyUnits;
+                const actualLots = pData.baseLots + pData.extraLots;
+                const actualCost = actualLots * pData.unitCost;
+                
+                currentCash -= actualCost;
+                cumUnitsBought += actualLots;
                 cumAmountBought += actualCost;
 
                 const currentCumDrop = (1 - Math.pow(1 - gridRate / 100, i)) * 100;
@@ -348,21 +371,22 @@
                 rows.push({
                     grid: i,
                     price: displayPrice,
-                    gridRate: gridRate,
                     cumRate: currentCumDrop,
-                    buyUnits: actualBuyUnits,
+                    baseLots: pData.baseLots,
+                    extraLots: pData.extraLots,
+                    actualLots: actualLots,
                     buyAmount: actualCost,
                     cumUnitsBought: cumUnitsBought,
                     cumAmountBought: cumAmountBought,
-                    remainCash: remainCash,
+                    remainCash: currentCash,
                     avgCost: avgCost > 0 ? avgCost : '-'
                 });
             }
 
             // Extract last grid buy unit count for summary
-            const lastGridBuyUnits = n > 0 ? rows[n].buyUnits : 0;
+            const lastGridActualLots = n > 0 ? rows[n].actualLots : 0;
 
-            renderDownward(capital, n, unitsPerGrid, actualTotalDrop, rows, cumUnitsBought, cumAmountBought, remainCash, lowestPrice, lastGridBuyUnits);
+            renderDownward(capital, n, fixedLots, actualTotalDrop, rows, cumUnitsBought, cumAmountBought, currentCash, lowestPrice, lastGridActualLots);
         }
 
         function isValidInput(...args) {
@@ -456,11 +480,11 @@
             document.getElementById('tableBody').innerHTML = tbody;
         }
 
-        function renderDownward(capital, n, unitsPerGrid, actualTotalDrop, rows, cumUnitsBought, cumAmountBought, remainCash, lowestPrice, lastGridBuyUnits) {
+        function renderDownward(capital, n, fixedLots, actualTotalDrop, rows, cumUnitsBought, cumAmountBought, remainCash, lowestPrice, lastGridActualLots) {
             document.getElementById('resultsSection').classList.remove('hidden');
 
             const avgCost = cumUnitsBought > 0 ? (cumAmountBought / (cumUnitsBought * 1000)) : 0;
-            const diffPct = avgCost > 0 ? ((lowestPrice - avgCost) / avgCost * 100) : 0;
+            const diffPct = avgCost > 0 ? ((avgCost - lowestPrice) / avgCost * 100) : 0; // Reversed calculation for drop percentage display
 
             // Summary Card
             const card = document.getElementById('summaryCard');
@@ -468,28 +492,28 @@
             card.innerHTML = `
                 <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
                     <div class="bg-green-100 border border-green-200 p-3 rounded-lg transition-colors hover:bg-green-200/50">
+                        <div class="text-green-800 text-xs font-semibold mb-1">基本每格買進 / 最後一格</div>
+                        <div class="text-green-950 text-2xl font-bold">${formatMoney(fixedLots)} 張</div>
+                        <div class="text-green-900 text-sm font-medium mt-1">尾格實際買：${formatMoney(lastGridActualLots)} 張</div>
+                    </div>
+                    <div class="bg-green-100 border border-green-200 p-3 rounded-lg transition-colors hover:bg-green-200/50">
                         <div class="text-green-800 text-xs font-semibold mb-1">總網格 / 實際總跌幅</div>
                         <div class="text-green-950 text-2xl font-bold">${n} 格</div>
                         <div class="text-green-900 text-sm font-medium mt-1">跌幅：${formatPct(actualTotalDrop)}</div>
                     </div>
-                    <div class="bg-green-100 border border-green-200 p-3 rounded-lg transition-colors hover:bg-green-200/50">
-                        <div class="text-green-800 text-xs font-semibold mb-1">每格買進 / 最後一格</div>
-                        <div class="text-green-950 text-2xl font-bold">${formatMoney(unitsPerGrid)} 張</div>
-                        <div class="text-green-900 text-sm font-medium mt-1">尾格買：${formatMoney(lastGridBuyUnits)} 張</div>
-                    </div>
                     <div class="bg-green-100 border border-green-200 p-3 rounded-lg transition-colors hover:bg-green-200/50 col-span-2 md:col-span-1">
-                        <div class="text-green-800 text-xs font-semibold mb-1">總共買進 / 總投入</div>
+                        <div class="text-green-800 text-xs font-semibold mb-1">總共買進 / 實際總投入</div>
                         <div class="text-green-950 text-2xl font-bold">${formatMoney(cumUnitsBought)} 張</div>
                         <div class="text-green-900 text-sm font-medium mt-1">金額：${formatMoney(cumAmountBought)} 元</div>
                     </div>
                     <div class="bg-green-100 border border-green-200 p-3 rounded-lg transition-colors hover:bg-green-200/50 col-span-2 md:col-span-1">
                         <div class="text-green-800 text-xs font-semibold mb-1">累積平均成本</div>
                         <div class="text-green-950 text-2xl font-bold">${formatPrice(avgCost)} 元</div>
-                        <div class="text-emerald-700 text-sm font-bold mt-1">末格相較均價 ${formatPct(diffPct)}</div>
+                        <div class="text-emerald-700 text-sm font-bold mt-1">末格相較均價跌 ${formatPct(diffPct)}</div>
                     </div>
                 </div>
                 <div class="mt-4 text-xs text-green-800 font-medium flex justify-between">
-                    <span>* 剩餘未投入現金：${formatMoney(remainCash)} 元</span>
+                    <span>* 剩餘現金：${formatMoney(remainCash)} 元</span>
                     <span>* 最低網格價格：${formatPrice(lowestPrice)} 元</span>
                 </div>
             `;
@@ -499,14 +523,15 @@
                 <tr>
                     <th scope="col" class="px-4 py-3">格數</th>
                     <th scope="col" class="px-4 py-3 text-right text-green-600">網格價格</th>
-                    <th scope="col" class="px-4 py-3 text-right">本格跌幅</th>
                     <th scope="col" class="px-4 py-3 text-right bg-slate-100">累積跌幅</th>
-                    <th scope="col" class="px-4 py-3 text-right text-blue-600">本格買進(張)</th>
+                    <th scope="col" class="px-4 py-3 text-right">基本買進(張)</th>
+                    <th scope="col" class="px-4 py-3 text-right">額外買進(張)</th>
+                    <th scope="col" class="px-4 py-3 text-right text-blue-600 font-bold">本格實際買進(張)</th>
                     <th scope="col" class="px-4 py-3 text-right text-blue-600">本格投入金額</th>
                     <th scope="col" class="px-4 py-3 text-right">累積買進(張)</th>
                     <th scope="col" class="px-4 py-3 text-right bg-slate-100">累積投入金額</th>
                     <th scope="col" class="px-4 py-3 text-right">剩餘現金</th>
-                    <th scope="col" class="px-4 py-3 text-right text-orange-600 font-bold">目前均價</th>
+                    <th scope="col" class="px-4 py-3 text-right text-orange-600 font-bold">累積平均成本</th>
                 </tr>
             `;
 
@@ -521,9 +546,10 @@
                     <tr class="${bgClass}">
                         <td class="px-4 py-3 font-medium">${r.grid}</td>
                         <td class="px-4 py-3 text-right text-green-600 font-bold">${formatPrice(r.price)}</td>
-                        <td class="px-4 py-3 text-right">${r.grid === 0 ? '-' : formatPct(r.gridRate)}</td>
                         <td class="px-4 py-3 text-right bg-slate-50/50">${r.grid === 0 ? '-' : formatPct(r.cumRate)}</td>
-                        <td class="px-4 py-3 text-right text-blue-600">${r.buyUnits === '-' ? '-' : formatMoney(r.buyUnits)}</td>
+                        <td class="px-4 py-3 text-right">${r.baseLots === '-' ? '-' : formatMoney(r.baseLots)}</td>
+                        <td class="px-4 py-3 text-right">${r.extraLots === '-' ? '-' : formatMoney(r.extraLots)}</td>
+                        <td class="px-4 py-3 text-right text-blue-600 font-bold">${r.actualLots === '-' ? '-' : formatMoney(r.actualLots)}</td>
                         <td class="px-4 py-3 text-right text-blue-600">${r.buyAmount === '-' ? '-' : formatMoney(r.buyAmount)}</td>
                         <td class="px-4 py-3 text-right">${formatMoney(r.cumUnitsBought)}</td>
                         <td class="px-4 py-3 text-right bg-slate-50/50">${formatMoney(r.cumAmountBought)}</td>
