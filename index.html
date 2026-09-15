@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>台股等比網格張數計算器</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom scrollbar for better table viewing on desktop */
+        ::-webkit-scrollbar { height: 8px; width: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        /* Hide number input arrows */
+        input[type=number]::-webkit-inner-spin-button, 
+        input[type=number]::-webkit-outer-spin-button { 
+            -webkit-appearance: none; 
+            margin: 0; 
+        }
+        input[type=number] {
+            -moz-appearance: textfield;
+        }
+        
+        .tab-active-up { background-color: #ef4444; color: white; border-color: #ef4444; }
+        .tab-inactive-up { background-color: #fef2f2; color: #b91c1c; border-color: #fca5a5; }
+        .tab-active-down { background-color: #22c55e; color: white; border-color: #22c55e; }
+        .tab-inactive-down { background-color: #f0fdf4; color: #15803d; border-color: #86efac; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans min-h-screen p-4 md:p-8">
+
+    <div class="max-w-5xl mx-auto bg-white rounded-2xl shadow-xl overflow-hidden">
+        
+        <!-- Header -->
+        <div class="bg-slate-800 text-white p-6 text-center">
+            <h1 class="text-2xl md:text-3xl font-bold tracking-wider">台股等比網格張數計算器</h1>
+            <p class="text-slate-300 text-sm mt-2">完全等比複利計算 ‧ 專為整張交易設計</p>
+        </div>
+
+        <!-- Mode Toggle Tabs -->
+        <div class="flex p-4 gap-4 bg-slate-100 border-b border-slate-200">
+            <button id="tabUp" class="flex-1 py-3 px-4 rounded-xl font-bold text-lg border-2 transition-colors tab-active-up shadow-sm flex items-center justify-center gap-2" onclick="setMode('up')">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline></svg>
+                上漲賣出
+            </button>
+            <button id="tabDown" class="flex-1 py-3 px-4 rounded-xl font-bold text-lg border-2 transition-colors tab-inactive-down shadow-sm flex items-center justify-center gap-2" onclick="setMode('down')">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 17 13.5 8.5 8.5 13.5 2 7"></polyline><polyline points="16 17 22 17 22 11"></polyline></svg>
+                下跌買進
+            </button>
+        </div>
+
+        <div class="p-6">
+            <div id="formUp" class="space-y-6">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 bg-red-50/50 p-6 rounded-xl border border-red-100">
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">投入資金 (元)</label>
+                        <input type="number" id="upCapital" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-red-400 focus:outline-none text-lg" placeholder="例如：800000" value="800000" min="0">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">股票每股價格 (元)</label>
+                        <input type="number" id="upPrice" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-red-400 focus:outline-none text-lg" placeholder="例如：11.49" value="11.49" step="0.01" min="0">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">每格上漲百分比 (%)</label>
+                        <input type="number" id="upGridRate" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-red-400 focus:outline-none text-lg" placeholder="例如：1.8" value="1.8" step="0.1" min="0">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">預計總上漲百分比 (%)</label>
+                        <input type="number" id="upTargetRate" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-red-400 focus:outline-none text-lg" placeholder="例如：50" value="50" step="1" min="0">
+                    </div>
+                </div>
+            </div>
+
+            <div id="formDown" class="space-y-6 hidden">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 bg-green-50/50 p-6 rounded-xl border border-green-100">
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">可投入資金 (元)</label>
+                        <input type="number" id="downCapital" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-green-400 focus:outline-none text-lg" placeholder="例如：800000" value="800000" min="0">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">股票目前每股價格 (元)</label>
+                        <input type="number" id="downPrice" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-green-400 focus:outline-none text-lg" placeholder="例如：11.49" value="11.49" step="0.01" min="0">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">每格下跌百分比 (%)</label>
+                        <input type="number" id="downGridRate" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-green-400 focus:outline-none text-lg" placeholder="例如：3" value="3" step="0.1" min="0">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">最大總下跌百分比 (%)</label>
+                        <input type="number" id="downMaxDrop" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-green-400 focus:outline-none text-lg" placeholder="例如：70" value="70" step="1" min="0" max="99.99">
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex gap-4 mt-6">
+                <button onclick="calculate()" class="flex-1 bg-slate-800 hover:bg-slate-700 text-white font-bold py-3 px-6 rounded-lg transition-colors shadow-md">
+                    開始計算 (自動即時更新)
+                </button>
+                <button onclick="clearInputs()" class="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-3 px-6 rounded-lg transition-colors">
+                    清除
+                </button>
+            </div>
+
+            <div id="errorMessage" class="hidden mt-6 p-4 bg-yellow-50 text-yellow-800 border border-yellow-200 rounded-lg text-center font-medium">
+                請輸入大於 0 的有效數字，下跌百分比須小於 100%。
+            </div>
+
+            <div id="resultsSection" class="mt-8 hidden animate-fade-in">
+                
+                <!-- Summary Card -->
+                <div id="summaryCard" class="rounded-xl p-6 text-white shadow-lg mb-8">
+                    <!-- Dynamic Content Inserted via JS -->
+                </div>
+
+                <!-- Detail Table -->
+                <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-sm text-left text-slate-600 whitespace-nowrap">
+                            <thead id="tableHead" class="text-xs text-slate-700 uppercase bg-slate-50 border-b border-slate-200">
+                                <!-- Dynamic Content Inserted via JS -->
+                            </thead>
+                            <tbody id="tableBody" class="divide-y divide-slate-100">
+                                <!-- Dynamic Content Inserted via JS -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        let currentMode = 'up';
+
+        // Utility: Format Number with commas
+        const formatMoney = (num) => new Intl.NumberFormat('en-US').format(num);
+        
+        // Utility: Format Percentage
+        const formatPct = (num) => num.toFixed(2) + '%';
+        
+        // Utility: Format Price (always 2 decimals)
+        const formatPrice = (num) => num.toFixed(2);
+
+        // Initialize event listeners for instant calculation
+        document.querySelectorAll('input').forEach(input => {
+            input.addEventListener('input', calculate);
+        });
+
+        function setMode(mode) {
+            currentMode = mode;
+            const tabUp = document.getElementById('tabUp');
+            const tabDown = document.getElementById('tabDown');
+            const formUp = document.getElementById('formUp');
+            const formDown = document.getElementById('formDown');
+
+            if (mode === 'up') {
+                tabUp.className = 'flex-1 py-3 px-4 rounded-xl font-bold text-lg border-2 transition-colors tab-active-up shadow-sm flex items-center justify-center gap-2';
+                tabDown.className = 'flex-1 py-3 px-4 rounded-xl font-bold text-lg border-2 transition-colors tab-inactive-down shadow-sm flex items-center justify-center gap-2';
+                formUp.classList.remove('hidden');
+                formDown.classList.add('hidden');
+            } else {
+                tabDown.className = 'flex-1 py-3 px-4 rounded-xl font-bold text-lg border-2 transition-colors tab-active-down shadow-sm flex items-center justify-center gap-2';
+                tabUp.className = 'flex-1 py-3 px-4 rounded-xl font-bold text-lg border-2 transition-colors tab-inactive-up shadow-sm flex items-center justify-center gap-2';
+                formDown.classList.remove('hidden');
+                formUp.classList.add('hidden');
+            }
+            calculate();
+        }
+
+        function clearInputs() {
+            document.querySelectorAll('input').forEach(input => input.value = '');
+            document.getElementById('resultsSection').classList.add('hidden');
+            document.getElementById('errorMessage').classList.add('hidden');
+        }
+
+        function calculate() {
+            document.getElementById('errorMessage').classList.add('hidden');
+            document.getElementById('resultsSection').classList.add('hidden');
+
+            if (currentMode === 'up') {
+                calculateUp();
+            } else {
+                calculateDown();
+            }
+        }
+
+        function calculateUp() {
+            const capital = parseFloat(document.getElementById('upCapital').value);
+            const price = parseFloat(document.getElementById('upPrice').value);
+            const gridRate = parseFloat(document.getElementById('upGridRate').value);
+            const targetRate = parseFloat(document.getElementById('upTargetRate').value);
+
+            if (!isValidInput(capital, price, gridRate, targetRate)) return showError();
+
+            // 1. Initial State Calculation
+            // Use cents to avoid JS floating point errors (11.49 -> 1149 cents)
+            const initialCents = Math.round(price * 100);
+            const unitCost = initialCents * 10; // 1 unit = 1000 shares. 100 cents = 1 dollar.
+            
+            const totalUnits = Math.floor(capital / unitCost);
+            if (totalUnits === 0) {
+                return showError("投入資金不足以購買1張股票。");
+            }
+            
+            const actualInvest = totalUnits * unitCost;
+            const remainingCash = capital - actualInvest;
+
+            // 2. Grid Calculation
+            // n = ln(1 + Target) / ln(1 + GridRate)
+            const n = Math.ceil(Math.log(1 + targetRate / 100) / Math.log(1 + gridRate / 100));
+            if (n <= 0 || !isFinite(n) || n > 1000) return showError("網格參數設定異常或格數過多(>1000格)。");
+
+            const actualTotalRate = (Math.pow(1 + gridRate / 100, n) - 1) * 100;
+            const unitsPerGrid = Math.floor(totalUnits / n);
+
+            // 3. Generate Table Data
+            let rows = [];
+            let cumUnitsSold = 0;
+            let cumAmountSold = 0;
+            let currentStockUnits = totalUnits;
+            let lastGridPrice = 0;
+
+            // Grid 0 (Initial)
+            rows.push({
+                grid: 0,
+                price: price,
+                gridRate: 0,
+                cumRate: 0,
+                sellUnits: '-',
+                sellAmount: '-',
+                cumUnitsSold: 0,
+                cumAmountSold: 0,
+                remainUnits: currentStockUnits
+            });
+
+            for (let i = 1; i <= n; i++) {
+                // Calculate geometric price, round to 2 decimals first to simulate real market
+                const exactPrice = price * Math.pow(1 + gridRate / 100, i);
+                const gridCents = Math.round(exactPrice * 100);
+                const displayPrice = gridCents / 100;
+                lastGridPrice = displayPrice;
+                
+                const gridUnitCost = gridCents * 10; // Money received for selling 1 unit
+                
+                // Last grid takes all remaining units if it couldn't be divided evenly
+                let sellU = (i === n) ? currentStockUnits : unitsPerGrid;
+                
+                let sellAmt = sellU * gridUnitCost;
+                
+                cumUnitsSold += sellU;
+                cumAmountSold += sellAmt;
+                currentStockUnits -= sellU;
+
+                const currentCumRate = (Math.pow(1 + gridRate / 100, i) - 1) * 100;
+
+                rows.push({
+                    grid: i,
+                    price: displayPrice,
+                    gridRate: gridRate,
+                    cumRate: currentCumRate,
+                    sellUnits: sellU,
+                    sellAmount: sellAmt,
+                    cumUnitsSold: cumUnitsSold,
+                    cumAmountSold: cumAmountSold,
+                    remainUnits: currentStockUnits
+                });
+            }
+
+            renderUpward(totalUnits, actualInvest, remainingCash, n, unitsPerGrid, actualTotalRate, cumAmountSold, rows, lastGridPrice);
+        }
+
+        function calculateDown() {
+            const capital = parseFloat(document.getElementById('downCapital').value);
+            const price = parseFloat(document.getElementById('downPrice').value);
+            const gridRate = parseFloat(document.getElementById('downGridRate').value);
+            const maxDrop = parseFloat(document.getElementById('downMaxDrop').value);
+
+            if (!isValidInput(capital, price, gridRate, maxDrop) || maxDrop >= 100) return showError("輸入錯誤，下跌總百分比必須小於100。");
+
+            const initialCents = Math.round(price * 100);
+
+            // 1. Grid Calculation
+            // n = ln(1 - Drop) / ln(1 - GridRate)
+            const n = Math.ceil(Math.log(1 - maxDrop / 100) / Math.log(1 - gridRate / 100));
+            if (n <= 0 || !isFinite(n) || n > 1000) return showError("網格參數設定異常或格數過多(>1000格)。");
+
+            const actualTotalDrop = (1 - Math.pow(1 - gridRate / 100, n)) * 100;
+
+            // 2. Determine max affordable units per grid (X)
+            let sumCostForOneUnit = 0;
+            let pricesCache = []; // Cache prices to ensure exact match later
+            
+            for (let i = 1; i <= n; i++) {
+                const exactPrice = price * Math.pow(1 - gridRate / 100, i);
+                const gridCents = Math.round(exactPrice * 100);
+                const gridUnitCost = gridCents * 10;
+                pricesCache.push({ cents: gridCents, unitCost: gridUnitCost });
+                sumCostForOneUnit += gridUnitCost;
+            }
+
+            const unitsPerGrid = Math.floor(capital / sumCostForOneUnit);
+
+            // 3. Generate Table Data & Handle Remainders dynamically
+            let rows = [];
+            let remainCash = capital;
+            let cumUnitsBought = 0;
+            let cumAmountBought = 0;
+            let lowestPrice = 0;
+
+            // Grid 0 (Initial)
+            rows.push({
+                grid: 0,
+                price: price,
+                gridRate: 0,
+                cumRate: 0,
+                buyUnits: '-',
+                buyAmount: '-',
+                cumUnitsBought: 0,
+                cumAmountBought: 0,
+                remainCash: remainCash,
+                avgCost: '-'
+            });
+
+            for (let i = 1; i <= n; i++) {
+                const pData = pricesCache[i-1];
+                const displayPrice = pData.cents / 100;
+                lowestPrice = displayPrice;
+                const gridUnitCost = pData.unitCost;
+                
+                // Calculate how many units we can actually buy this grid
+                let targetBuyUnits = unitsPerGrid;
+                // Double check if remaining cash can cover target (failsafe for edge cases)
+                let maxAffordableUnits = Math.floor(remainCash / gridUnitCost);
+                let actualBuyUnits = Math.min(targetBuyUnits, maxAffordableUnits);
+
+                let actualCost = actualBuyUnits * gridUnitCost;
+                remainCash -= actualCost;
+                cumUnitsBought += actualBuyUnits;
+                cumAmountBought += actualCost;
+
+                const currentCumDrop = (1 - Math.pow(1 - gridRate / 100, i)) * 100;
+                
+                // Average Cost Calculation
+                let avgCost = cumUnitsBought > 0 ? (cumAmountBought / (cumUnitsBought * 1000)) : 0;
+
+                rows.push({
+                    grid: i,
+                    price: displayPrice,
+                    gridRate: gridRate,
+                    cumRate: currentCumDrop,
+                    buyUnits: actualBuyUnits,
+                    buyAmount: actualCost,
+                    cumUnitsBought: cumUnitsBought,
+                    cumAmountBought: cumAmountBought,
+                    remainCash: remainCash,
+                    avgCost: avgCost > 0 ? avgCost : '-'
+                });
+            }
+
+            // Extract last grid buy unit count for summary
+            const lastGridBuyUnits = n > 0 ? rows[n].buyUnits : 0;
+
+            renderDownward(capital, n, unitsPerGrid, actualTotalDrop, rows, cumUnitsBought, cumAmountBought, remainCash, lowestPrice, lastGridBuyUnits);
+        }
+
+        function isValidInput(...args) {
+            for (let val of args) {
+                if (isNaN(val) || val <= 0) return false;
+            }
+            return true;
+        }
+
+        function showError(msg = "請檢查輸入數值，必須為大於0的有效數字。") {
+            const errDiv = document.getElementById('errorMessage');
+            errDiv.textContent = msg;
+            errDiv.classList.remove('hidden');
+        }
+
+        function renderUpward(totalUnits, actualInvest, remainingCash, n, unitsPerGrid, actualTotalRate, totalSellAmount, rows, lastPrice) {
+            document.getElementById('resultsSection').classList.remove('hidden');
+            
+            const profit = totalSellAmount - actualInvest;
+            const lastGridSellU = rows[rows.length-1].sellUnits;
+            let theoreticAvg = (totalUnits / n).toFixed(2);
+
+            // Summary Card
+            const card = document.getElementById('summaryCard');
+            card.className = "rounded-xl p-6 mb-8 bg-red-50 border border-red-100";
+            card.innerHTML = `
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                    <div class="bg-red-100 border border-red-200 p-3 rounded-lg transition-colors hover:bg-red-200/50">
+                        <div class="text-red-800 text-xs font-semibold mb-1">可買總張數 / 實際投入</div>
+                        <div class="text-red-950 text-2xl font-bold">${formatMoney(totalUnits)} 張</div>
+                        <div class="text-red-900 text-sm font-medium mt-1">金：${formatMoney(actualInvest)} 元</div>
+                    </div>
+                    <div class="bg-red-100 border border-red-200 p-3 rounded-lg transition-colors hover:bg-red-200/50">
+                        <div class="text-red-800 text-xs font-semibold mb-1">總網格 / 實際總漲幅</div>
+                        <div class="text-red-950 text-2xl font-bold">${n} 格</div>
+                        <div class="text-red-900 text-sm font-medium mt-1">漲幅：${formatPct(actualTotalRate)}</div>
+                    </div>
+                    <div class="bg-red-100 border border-red-200 p-3 rounded-lg transition-colors hover:bg-red-200/50 col-span-2 md:col-span-1">
+                        <div class="text-red-800 text-xs font-semibold mb-1">每格賣出 / 最後一格</div>
+                        <div class="text-red-950 text-2xl font-bold">${formatMoney(unitsPerGrid)} 張</div>
+                        <div class="text-red-900 text-sm font-medium mt-1">尾格賣：${formatMoney(lastGridSellU)} 張 (均值:${theoreticAvg})</div>
+                    </div>
+                    <div class="bg-red-100 border border-red-200 p-3 rounded-lg transition-colors hover:bg-red-200/50 col-span-2 md:col-span-1">
+                        <div class="text-red-800 text-xs font-semibold mb-1">全部賣出金額 / 獲利</div>
+                        <div class="text-red-950 text-2xl font-bold">${formatMoney(totalSellAmount)} 元</div>
+                        <div class="text-rose-700 text-sm font-bold mt-1">+ ${formatMoney(profit)} 元</div>
+                    </div>
+                </div>
+                <div class="mt-4 text-xs text-red-800 font-medium flex justify-between">
+                    <span>* 剩餘現金：${formatMoney(remainingCash)} 元</span>
+                    <span>* 最後一格價格：${formatPrice(lastPrice)} 元</span>
+                </div>
+            `;
+
+            // Table Head
+            document.getElementById('tableHead').innerHTML = `
+                <tr>
+                    <th scope="col" class="px-4 py-3">格數</th>
+                    <th scope="col" class="px-4 py-3 text-right text-red-600">網格價格</th>
+                    <th scope="col" class="px-4 py-3 text-right">本格漲幅</th>
+                    <th scope="col" class="px-4 py-3 text-right bg-slate-100">累積漲幅</th>
+                    <th scope="col" class="px-4 py-3 text-right text-blue-600">本格賣出(張)</th>
+                    <th scope="col" class="px-4 py-3 text-right text-blue-600">本格入帳金額</th>
+                    <th scope="col" class="px-4 py-3 text-right">累積賣出(張)</th>
+                    <th scope="col" class="px-4 py-3 text-right bg-slate-100">累積入帳金額</th>
+                    <th scope="col" class="px-4 py-3 text-right font-bold">剩餘持股</th>
+                </tr>
+            `;
+
+            // Table Body
+            let tbody = '';
+            rows.forEach(r => {
+                let isLast = r.grid === n;
+                let bgClass = isLast ? 'bg-red-50 font-semibold' : 'hover:bg-slate-50';
+                if(r.grid === 0) bgClass = 'bg-slate-100/50 text-slate-500';
+                
+                tbody += `
+                    <tr class="${bgClass}">
+                        <td class="px-4 py-3 font-medium">${r.grid}</td>
+                        <td class="px-4 py-3 text-right text-red-600 font-bold">${formatPrice(r.price)}</td>
+                        <td class="px-4 py-3 text-right">${r.grid === 0 ? '-' : formatPct(r.gridRate)}</td>
+                        <td class="px-4 py-3 text-right bg-slate-50/50">${r.grid === 0 ? '-' : formatPct(r.cumRate)}</td>
+                        <td class="px-4 py-3 text-right text-blue-600">${r.sellUnits === '-' ? '-' : formatMoney(r.sellUnits)}</td>
+                        <td class="px-4 py-3 text-right text-blue-600">${r.sellAmount === '-' ? '-' : formatMoney(r.sellAmount)}</td>
+                        <td class="px-4 py-3 text-right">${formatMoney(r.cumUnitsSold)}</td>
+                        <td class="px-4 py-3 text-right bg-slate-50/50">${formatMoney(r.cumAmountSold)}</td>
+                        <td class="px-4 py-3 text-right font-bold">${formatMoney(r.remainUnits)}</td>
+                    </tr>
+                `;
+            });
+            document.getElementById('tableBody').innerHTML = tbody;
+        }
+
+        function renderDownward(capital, n, unitsPerGrid, actualTotalDrop, rows, cumUnitsBought, cumAmountBought, remainCash, lowestPrice, lastGridBuyUnits) {
+            document.getElementById('resultsSection').classList.remove('hidden');
+
+            const avgCost = cumUnitsBought > 0 ? (cumAmountBought / (cumUnitsBought * 1000)) : 0;
+            const diffPct = avgCost > 0 ? ((lowestPrice - avgCost) / avgCost * 100) : 0;
+
+            // Summary Card
+            const card = document.getElementById('summaryCard');
+            card.className = "rounded-xl p-6 mb-8 bg-green-50 border border-green-100";
+            card.innerHTML = `
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                    <div class="bg-green-100 border border-green-200 p-3 rounded-lg transition-colors hover:bg-green-200/50">
+                        <div class="text-green-800 text-xs font-semibold mb-1">總網格 / 實際總跌幅</div>
+                        <div class="text-green-950 text-2xl font-bold">${n} 格</div>
+                        <div class="text-green-900 text-sm font-medium mt-1">跌幅：${formatPct(actualTotalDrop)}</div>
+                    </div>
+                    <div class="bg-green-100 border border-green-200 p-3 rounded-lg transition-colors hover:bg-green-200/50">
+                        <div class="text-green-800 text-xs font-semibold mb-1">每格買進 / 最後一格</div>
+                        <div class="text-green-950 text-2xl font-bold">${formatMoney(unitsPerGrid)} 張</div>
+                        <div class="text-green-900 text-sm font-medium mt-1">尾格買：${formatMoney(lastGridBuyUnits)} 張</div>
+                    </div>
+                    <div class="bg-green-100 border border-green-200 p-3 rounded-lg transition-colors hover:bg-green-200/50 col-span-2 md:col-span-1">
+                        <div class="text-green-800 text-xs font-semibold mb-1">總共買進 / 總投入</div>
+                        <div class="text-green-950 text-2xl font-bold">${formatMoney(cumUnitsBought)} 張</div>
+                        <div class="text-green-900 text-sm font-medium mt-1">金額：${formatMoney(cumAmountBought)} 元</div>
+                    </div>
+                    <div class="bg-green-100 border border-green-200 p-3 rounded-lg transition-colors hover:bg-green-200/50 col-span-2 md:col-span-1">
+                        <div class="text-green-800 text-xs font-semibold mb-1">累積平均成本</div>
+                        <div class="text-green-950 text-2xl font-bold">${formatPrice(avgCost)} 元</div>
+                        <div class="text-emerald-700 text-sm font-bold mt-1">末格相較均價 ${formatPct(diffPct)}</div>
+                    </div>
+                </div>
+                <div class="mt-4 text-xs text-green-800 font-medium flex justify-between">
+                    <span>* 剩餘未投入現金：${formatMoney(remainCash)} 元</span>
+                    <span>* 最低網格價格：${formatPrice(lowestPrice)} 元</span>
+                </div>
+            `;
+
+            // Table Head
+            document.getElementById('tableHead').innerHTML = `
+                <tr>
+                    <th scope="col" class="px-4 py-3">格數</th>
+                    <th scope="col" class="px-4 py-3 text-right text-green-600">網格價格</th>
+                    <th scope="col" class="px-4 py-3 text-right">本格跌幅</th>
+                    <th scope="col" class="px-4 py-3 text-right bg-slate-100">累積跌幅</th>
+                    <th scope="col" class="px-4 py-3 text-right text-blue-600">本格買進(張)</th>
+                    <th scope="col" class="px-4 py-3 text-right text-blue-600">本格投入金額</th>
+                    <th scope="col" class="px-4 py-3 text-right">累積買進(張)</th>
+                    <th scope="col" class="px-4 py-3 text-right bg-slate-100">累積投入金額</th>
+                    <th scope="col" class="px-4 py-3 text-right">剩餘現金</th>
+                    <th scope="col" class="px-4 py-3 text-right text-orange-600 font-bold">目前均價</th>
+                </tr>
+            `;
+
+            // Table Body
+            let tbody = '';
+            rows.forEach(r => {
+                let isLast = r.grid === n;
+                let bgClass = isLast ? 'bg-green-50 font-semibold' : 'hover:bg-slate-50';
+                if(r.grid === 0) bgClass = 'bg-slate-100/50 text-slate-500';
+                
+                tbody += `
+                    <tr class="${bgClass}">
+                        <td class="px-4 py-3 font-medium">${r.grid}</td>
+                        <td class="px-4 py-3 text-right text-green-600 font-bold">${formatPrice(r.price)}</td>
+                        <td class="px-4 py-3 text-right">${r.grid === 0 ? '-' : formatPct(r.gridRate)}</td>
+                        <td class="px-4 py-3 text-right bg-slate-50/50">${r.grid === 0 ? '-' : formatPct(r.cumRate)}</td>
+                        <td class="px-4 py-3 text-right text-blue-600">${r.buyUnits === '-' ? '-' : formatMoney(r.buyUnits)}</td>
+                        <td class="px-4 py-3 text-right text-blue-600">${r.buyAmount === '-' ? '-' : formatMoney(r.buyAmount)}</td>
+                        <td class="px-4 py-3 text-right">${formatMoney(r.cumUnitsBought)}</td>
+                        <td class="px-4 py-3 text-right bg-slate-50/50">${formatMoney(r.cumAmountBought)}</td>
+                        <td class="px-4 py-3 text-right">${formatMoney(r.remainCash)}</td>
+                        <td class="px-4 py-3 text-right text-orange-600 font-bold">${r.avgCost === '-' ? '-' : formatPrice(r.avgCost)}</td>
+                    </tr>
+                `;
+            });
+            document.getElementById('tableBody').innerHTML = tbody;
+        }
+
+        // Initialize state on load
+        calculate();
+
+    </script>
+</body>
+</html>
