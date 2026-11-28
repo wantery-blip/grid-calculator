@@ -69,8 +69,12 @@
                         <label class="block text-sm font-semibold text-slate-700 mb-2">預計總上漲百分比 (%)</label>
                         <input type="number" id="upTargetRate" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-red-400 focus:outline-none text-lg" placeholder="例如：50" value="50" step="1" min="0">
                     </div>
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">每格賣出張數 (張)</label>
+                        <input type="number" id="upGridLots" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-red-400 focus:outline-none text-lg" placeholder="例如：1" value="1" step="1" min="1">
+                    </div>
                 </div>
-                <p class="text-sm text-slate-600">四項可全部填寫；也可清空其中一項，離開欄位後自動推算。推算依據：每格至少賣出 1 張（1,000 股）。</p>
+                <p class="text-sm text-slate-600">五項可全部填寫；也可清空其中一項，離開欄位後自動推算。每格張數為整數，預設 1 張（1,000 股）。</p>
                 <p id="upAutoNote" class="hidden text-sm font-medium text-blue-800 bg-blue-50 border border-blue-100 rounded-lg p-3" aria-live="polite"></p>
             </div>
 
@@ -145,12 +149,13 @@
         // Utility: Format Price (always 2 decimals)
         const formatPrice = (num) => num.toFixed(2);
 
-        const upInputIds = ['upCapital', 'upPrice', 'upGridRate', 'upTargetRate'];
+        const upInputIds = ['upCapital', 'upPrice', 'upGridRate', 'upTargetRate', 'upGridLots'];
         const upAutoDescriptions = {
             upCapital: '最低所需投入資金',
             upPrice: '現有資金可負擔的最高起始股價',
             upGridRate: '依可負擔格數達到目標所需的每格漲幅',
-            upTargetRate: '依可負擔格數計算的總漲幅（非股價預測）'
+            upTargetRate: '依可負擔格數計算的總漲幅（非股價預測）',
+            upGridLots: '現有資金可負擔的每格最多賣出張數'
         };
         let upAutoField = null;
 
@@ -161,7 +166,7 @@
             });
             const note = document.getElementById('upAutoNote');
             note.classList.toggle('hidden', !id);
-            note.textContent = id ? `自動推算：${upAutoDescriptions[id]}。修改其他三項時會重新推算；直接編輯此欄可改回手動輸入。` : '';
+            note.textContent = id ? `自動推算：${upAutoDescriptions[id]}。修改其他四項時會重新推算；直接編輯此欄可改回手動輸入。` : '';
         }
 
         // Initialize event listeners for instant calculation
@@ -231,24 +236,33 @@
             const price = parseFloat(document.getElementById('upPrice').value);
             const gridRate = parseFloat(document.getElementById('upGridRate').value);
             const targetRate = parseFloat(document.getElementById('upTargetRate').value);
+            const gridLots = parseFloat(document.getElementById('upGridLots').value);
 
             if (missingId === 'upCapital' || missingId === 'upPrice') {
-                if (!isValidInput(gridRate, targetRate)) return NaN;
+                if (!isValidInput(gridRate, targetRate, gridLots) || !Number.isInteger(gridLots)) return NaN;
                 const n = upGridCount(targetRate, gridRate);
                 if (!Number.isFinite(n) || n < 1 || n > 1000) return NaN;
                 if (missingId === 'upCapital') {
                     if (!isValidInput(price)) return NaN;
-                    return n * Math.round(price * 100) * 10;
+                    return n * gridLots * Math.round(price * 100) * 10;
                 }
                 if (!isValidInput(capital)) return NaN;
                 // Work in cents, so the derived price never exceeds the available budget.
-                return Math.floor(capital / (n * 10)) / 100;
+                return Math.floor(capital / (n * gridLots * 10)) / 100;
             }
 
             if (!isValidInput(capital, price)) return NaN;
             const lotCost = Math.round(price * 100) * 10;
             if (lotCost <= 0) return NaN;
-            const affordableGrids = Math.min(1000, Math.floor(capital / lotCost));
+            if (missingId === 'upGridLots') {
+                if (!isValidInput(gridRate, targetRate)) return NaN;
+                const n = upGridCount(targetRate, gridRate);
+                if (!Number.isFinite(n) || n < 1 || n > 1000) return NaN;
+                return Math.floor(capital / (n * lotCost));
+            }
+
+            if (!isValidInput(gridLots) || !Number.isInteger(gridLots)) return NaN;
+            const affordableGrids = Math.min(1000, Math.floor(capital / (gridLots * lotCost)));
             if (affordableGrids < 1) return NaN;
 
             if (missingId === 'upGridRate') {
@@ -277,8 +291,11 @@
             const price = parseFloat(document.getElementById('upPrice').value);
             const gridRate = parseFloat(document.getElementById('upGridRate').value);
             const targetRate = parseFloat(document.getElementById('upTargetRate').value);
+            const gridLots = parseFloat(document.getElementById('upGridLots').value);
 
-            if (!isValidInput(capital, price, gridRate, targetRate)) return showError();
+            if (!isValidInput(capital, price, gridRate, targetRate, gridLots) || !Number.isInteger(gridLots)) {
+                return showError('請輸入大於 0 的有效數字；每格賣出張數必須是整數。');
+            }
 
             // 1. Initial State Calculation
             // Use cents to avoid JS floating point errors (11.49 -> 1149 cents)
@@ -298,10 +315,10 @@
             // n = ln(1 + Target) / ln(1 + GridRate)
             const n = upGridCount(targetRate, gridRate);
             if (n <= 0 || !isFinite(n) || n > 1000) return showError("網格參數設定異常或格數過多(>1000格)。");
-            if (totalUnits < n) return showError('投入資金不足以讓每格至少賣出 1 張。');
+            if (totalUnits < n * gridLots) return showError('投入資金不足以在每格賣出指定張數。');
 
             const actualTotalRate = (Math.pow(1 + gridRate / 100, n) - 1) * 100;
-            const unitsPerGrid = Math.floor(totalUnits / n);
+            const unitsPerGrid = gridLots;
 
             // 3. Generate Table Data
             let rows = [];
@@ -332,8 +349,7 @@
                 
                 const gridUnitCost = gridCents * 10; // Money received for selling 1 unit
                 
-                // Last grid takes all remaining units if it couldn't be divided evenly
-                let sellU = (i === n) ? currentStockUnits : unitsPerGrid;
+                let sellU = unitsPerGrid;
                 
                 let sellAmt = sellU * gridUnitCost;
                 
@@ -493,9 +509,9 @@
         function renderUpward(totalUnits, actualInvest, remainingCash, n, unitsPerGrid, actualTotalRate, totalSellAmount, rows, lastPrice) {
             document.getElementById('resultsSection').classList.remove('hidden');
             
-            const profit = totalSellAmount - actualInvest;
+            const profit = totalSellAmount - rows[rows.length - 1].cumUnitsSold * (actualInvest / totalUnits);
             const lastGridSellU = rows[rows.length-1].sellUnits;
-            let theoreticAvg = (totalUnits / n).toFixed(2);
+            const remainingUnits = rows[rows.length - 1].remainUnits;
 
             // Summary Card
             const card = document.getElementById('summaryCard');
@@ -515,16 +531,17 @@
                     <div class="bg-red-100 border border-red-200 p-3 rounded-lg transition-colors hover:bg-red-200/50 col-span-2 md:col-span-1">
                         <div class="text-red-800 text-xs font-semibold mb-1">每格賣出 / 最後一格</div>
                         <div class="text-red-950 text-2xl font-bold">${formatMoney(unitsPerGrid)} 張</div>
-                        <div class="text-red-900 text-sm font-medium mt-1">尾格賣：${formatMoney(lastGridSellU)} 張 (均值:${theoreticAvg})</div>
+                        <div class="text-red-900 text-sm font-medium mt-1">尾格賣：${formatMoney(lastGridSellU)} 張</div>
                     </div>
                     <div class="bg-red-100 border border-red-200 p-3 rounded-lg transition-colors hover:bg-red-200/50 col-span-2 md:col-span-1">
-                        <div class="text-red-800 text-xs font-semibold mb-1">全部賣出金額 / 獲利</div>
+                        <div class="text-red-800 text-xs font-semibold mb-1">計畫賣出金額 / 已實現獲利</div>
                         <div class="text-red-950 text-2xl font-bold">${formatMoney(totalSellAmount)} 元</div>
                         <div class="text-rose-700 text-sm font-bold mt-1">+ ${formatMoney(profit)} 元</div>
                     </div>
                 </div>
-                <div class="mt-4 text-xs text-red-800 font-medium flex justify-between">
+                <div class="mt-4 text-xs text-red-800 font-medium flex flex-wrap justify-between gap-2">
                     <span>* 剩餘現金：${formatMoney(remainingCash)} 元</span>
+                    <span>* 網格結束剩餘持股：${formatMoney(remainingUnits)} 張</span>
                     <span>* 最後一格價格：${formatPrice(lastPrice)} 元</span>
                 </div>
             `;
