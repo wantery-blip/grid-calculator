@@ -70,6 +70,8 @@
                         <input type="number" id="upTargetRate" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-red-400 focus:outline-none text-lg" placeholder="例如：50" value="50" step="1" min="0">
                     </div>
                 </div>
+                <p class="text-sm text-slate-600">四項可全部填寫；也可清空其中一項，離開欄位後自動推算。推算依據：每格至少賣出 1 張（1,000 股）。</p>
+                <p id="upAutoNote" class="hidden text-sm font-medium text-blue-800 bg-blue-50 border border-blue-100 rounded-lg p-3" aria-live="polite"></p>
             </div>
 
             <div id="formDown" class="space-y-6 hidden">
@@ -143,9 +145,40 @@
         // Utility: Format Price (always 2 decimals)
         const formatPrice = (num) => num.toFixed(2);
 
+        const upInputIds = ['upCapital', 'upPrice', 'upGridRate', 'upTargetRate'];
+        const upAutoDescriptions = {
+            upCapital: '最低所需投入資金',
+            upPrice: '現有資金可負擔的最高起始股價',
+            upGridRate: '依可負擔格數達到目標所需的每格漲幅',
+            upTargetRate: '依可負擔格數計算的總漲幅（非股價預測）'
+        };
+        let upAutoField = null;
+
+        function setUpAutoField(id) {
+            upAutoField = id;
+            upInputIds.forEach(inputId => {
+                document.getElementById(inputId).classList.toggle('bg-blue-50', inputId === id);
+            });
+            const note = document.getElementById('upAutoNote');
+            note.classList.toggle('hidden', !id);
+            note.textContent = id ? `自動推算：${upAutoDescriptions[id]}。修改其他三項時會重新推算；直接編輯此欄可改回手動輸入。` : '';
+        }
+
         // Initialize event listeners for instant calculation
         document.querySelectorAll('input').forEach(input => {
-            input.addEventListener('input', calculate);
+            input.addEventListener('input', () => {
+                if (upInputIds.includes(input.id)) {
+                    if (input.value === '' && !upAutoField) setUpAutoField(input.id);
+                    else if (upAutoField === input.id) setUpAutoField(null);
+                }
+                calculate();
+            });
+            if (upInputIds.includes(input.id)) {
+                input.addEventListener('blur', () => {
+                    if (input.value === '') setUpAutoField(input.id);
+                    calculate();
+                });
+            }
         });
 
         function setMode(mode) {
@@ -171,6 +204,7 @@
 
         function clearInputs() {
             document.querySelectorAll('input').forEach(input => input.value = '');
+            setUpAutoField(null);
             document.getElementById('resultsSection').classList.add('hidden');
             document.getElementById('errorMessage').classList.add('hidden');
         }
@@ -186,7 +220,59 @@
             }
         }
 
+        function upGridCount(targetRate, gridRate) {
+            const ratio = Math.log1p(targetRate / 100) / Math.log1p(gridRate / 100);
+            // An exact grid boundary can otherwise become one extra grid through floating point noise.
+            return Math.max(1, Math.ceil(ratio - 1e-10));
+        }
+
+        function deriveUpValue(missingId) {
+            const capital = parseFloat(document.getElementById('upCapital').value);
+            const price = parseFloat(document.getElementById('upPrice').value);
+            const gridRate = parseFloat(document.getElementById('upGridRate').value);
+            const targetRate = parseFloat(document.getElementById('upTargetRate').value);
+
+            if (missingId === 'upCapital' || missingId === 'upPrice') {
+                if (!isValidInput(gridRate, targetRate)) return NaN;
+                const n = upGridCount(targetRate, gridRate);
+                if (!Number.isFinite(n) || n < 1 || n > 1000) return NaN;
+                if (missingId === 'upCapital') {
+                    if (!isValidInput(price)) return NaN;
+                    return n * Math.round(price * 100) * 10;
+                }
+                if (!isValidInput(capital)) return NaN;
+                // Work in cents, so the derived price never exceeds the available budget.
+                return Math.floor(capital / (n * 10)) / 100;
+            }
+
+            if (!isValidInput(capital, price)) return NaN;
+            const lotCost = Math.round(price * 100) * 10;
+            if (lotCost <= 0) return NaN;
+            const affordableGrids = Math.min(1000, Math.floor(capital / lotCost));
+            if (affordableGrids < 1) return NaN;
+
+            if (missingId === 'upGridRate') {
+                if (!isValidInput(targetRate)) return NaN;
+                return Math.expm1(Math.log1p(targetRate / 100) / affordableGrids) * 100;
+            }
+            if (missingId === 'upTargetRate') {
+                if (!isValidInput(gridRate)) return NaN;
+                return Math.expm1(affordableGrids * Math.log1p(gridRate / 100)) * 100;
+            }
+            return NaN;
+        }
+
         function calculateUp() {
+            if (upAutoField) {
+                const autoInput = document.getElementById(upAutoField);
+                // Let the user finish clearing or replacing a value before deriving it.
+                if (document.activeElement === autoInput && autoInput.value === '') return;
+                const derived = deriveUpValue(upAutoField);
+                if (!Number.isFinite(derived) || derived <= 0) {
+                    return showError('無法依目前三項數值推算；請檢查數值、資金及網格數。');
+                }
+                autoInput.value = String(derived);
+            }
             const capital = parseFloat(document.getElementById('upCapital').value);
             const price = parseFloat(document.getElementById('upPrice').value);
             const gridRate = parseFloat(document.getElementById('upGridRate').value);
@@ -197,6 +283,7 @@
             // 1. Initial State Calculation
             // Use cents to avoid JS floating point errors (11.49 -> 1149 cents)
             const initialCents = Math.round(price * 100);
+            if (initialCents < 1) return showError('股票每股價格至少須為 0.01 元。');
             const unitCost = initialCents * 10; // 1 unit = 1000 shares. 100 cents = 1 dollar.
             
             const totalUnits = Math.floor(capital / unitCost);
@@ -209,8 +296,9 @@
 
             // 2. Grid Calculation
             // n = ln(1 + Target) / ln(1 + GridRate)
-            const n = Math.ceil(Math.log(1 + targetRate / 100) / Math.log(1 + gridRate / 100));
+            const n = upGridCount(targetRate, gridRate);
             if (n <= 0 || !isFinite(n) || n > 1000) return showError("網格參數設定異常或格數過多(>1000格)。");
+            if (totalUnits < n) return showError('投入資金不足以讓每格至少賣出 1 張。');
 
             const actualTotalRate = (Math.pow(1 + gridRate / 100, n) - 1) * 100;
             const unitsPerGrid = Math.floor(totalUnits / n);
