@@ -74,7 +74,12 @@
                         <input type="number" id="upGridLots" class="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-red-400 focus:outline-none text-base" placeholder="例如：1" value="1" step="1" min="1">
                     </div>
                 </div>
-                <p class="text-sm text-slate-600">五項可全部填寫；也可清空其中一項，離開欄位後自動推算。每格張數為整數，預設 1 張（1,000 股）。</p>
+                <div class="bg-red-50/50 p-4 rounded-xl border border-red-100">
+                    <label class="block text-sm font-semibold text-slate-700 mb-1" for="upTargetPrice">目標股價 (元)</label>
+                    <input type="number" id="upTargetPrice" class="w-full sm:w-64 p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-red-400 focus:outline-none text-base" placeholder="輸入目標價位" step="any" min="0">
+                    <p class="text-sm text-slate-600 mt-2">目標股價與預計總上漲百分比擇一輸入，另一項會自動換算。目標股價可能與最後一格交易價不同。</p>
+                </div>
+                <p class="text-sm text-slate-600">原有五項可全部填寫；也可清空其中一項，離開欄位後自動推算。每格張數為整數，預設 1 張（1,000 股）。</p>
                 <p id="upAutoNote" class="hidden text-sm font-medium text-blue-800 bg-blue-50 border border-blue-100 rounded-lg p-3" aria-live="polite"></p>
             </div>
 
@@ -101,7 +106,12 @@
                         <input type="number" id="downGridLots" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-green-400 focus:outline-none text-lg" placeholder="例如：1" value="1" step="1" min="1">
                     </div>
                 </div>
-                <p class="text-sm text-slate-600">五項可全部填寫；也可清空其中一項，離開欄位後自動推算。每格固定買進整張，預設 1 張（1,000 股）。</p>
+                <div class="bg-green-50/50 p-4 rounded-xl border border-green-100">
+                    <label class="block text-sm font-semibold text-slate-700 mb-1" for="downTargetPrice">目標股價 (元)</label>
+                    <input type="number" id="downTargetPrice" class="w-full sm:w-64 p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-green-400 focus:outline-none text-base" placeholder="輸入目標價位" step="any" min="0">
+                    <p class="text-sm text-slate-600 mt-2">目標股價與最大總下跌百分比擇一輸入，另一項會自動換算。目標股價可能與最後一格交易價不同。</p>
+                </div>
+                <p class="text-sm text-slate-600">原有五項可全部填寫；也可清空其中一項，離開欄位後自動推算。每格固定買進整張，預設 1 張（1,000 股）。</p>
                 <p id="downAutoNote" class="hidden text-sm font-medium text-blue-800 bg-blue-50 border border-blue-100 rounded-lg p-3" aria-live="polite"></p>
             </div>
 
@@ -173,6 +183,27 @@
             downGridLots: '現有資金可負擔的每格最多買進張數'
         };
         let downAutoField = null;
+        const targetSource = { up: 'rate', down: 'rate' };
+
+        function syncTarget(mode) {
+            const price = parseFloat(document.getElementById(mode + 'Price').value);
+            const rateInput = document.getElementById(mode === 'up' ? 'upTargetRate' : 'downMaxDrop');
+            const targetInput = document.getElementById(mode + 'TargetPrice');
+            if (!Number.isFinite(price) || price <= 0) return true;
+            if (targetSource[mode] === 'price') {
+                if (targetInput.value === '' && document.activeElement === targetInput) return false;
+                const target = parseFloat(targetInput.value);
+                if (!Number.isFinite(target) || (mode === 'up' ? target <= price : target <= 0 || target >= price)) return false;
+                const rate = (mode === 'up' ? target / price - 1 : 1 - target / price) * 100;
+                rateInput.value = String(rate);
+            } else {
+                const rate = parseFloat(rateInput.value);
+                if (!Number.isFinite(rate) || rate <= 0 || (mode === 'down' && rate >= 100)) return true;
+                const target = price * (mode === 'up' ? 1 + rate / 100 : 1 - rate / 100);
+                targetInput.value = String(Number(target.toPrecision(12)));
+            }
+            return true;
+        }
 
         function setDownAutoField(id) {
             downAutoField = id;
@@ -195,6 +226,14 @@
         // Initialize event listeners for instant calculation
         document.querySelectorAll('input').forEach(input => {
             input.addEventListener('input', () => {
+                if (input.id === 'upTargetPrice' || input.id === 'downTargetPrice') {
+                    const mode = input.id.startsWith('up') ? 'up' : 'down';
+                    targetSource[mode] = input.value === '' ? 'rate' : 'price';
+                    if (mode === 'up' && upAutoField === 'upTargetRate') setUpAutoField(null);
+                    if (mode === 'down' && downAutoField === 'downMaxDrop') setDownAutoField(null);
+                }
+                if (input.id === 'upTargetRate') targetSource.up = 'rate';
+                if (input.id === 'downMaxDrop') targetSource.down = 'rate';
                 if (upInputIds.includes(input.id)) {
                     if (input.value === '' && !upAutoField) setUpAutoField(input.id);
                     else if (upAutoField === input.id) setUpAutoField(null);
@@ -216,6 +255,9 @@
                     if (input.value === '') setDownAutoField(input.id);
                     calculate();
                 });
+            }
+            if (input.id === 'upTargetPrice' || input.id === 'downTargetPrice') {
+                input.addEventListener('blur', calculate);
             }
         });
 
@@ -244,6 +286,8 @@
             document.querySelectorAll('input').forEach(input => input.value = '');
             setUpAutoField(null);
             setDownAutoField(null);
+            targetSource.up = 'rate';
+            targetSource.down = 'rate';
             document.getElementById('resultsSection').classList.add('hidden');
             document.getElementById('errorMessage').classList.add('hidden');
         }
@@ -321,6 +365,7 @@
                 }
                 autoInput.value = String(derived);
             }
+            if (!syncTarget('up')) return showError('目標股價必須高於目前股價。');
             const capital = parseFloat(document.getElementById('upCapital').value);
             const price = parseFloat(document.getElementById('upPrice').value);
             const gridRate = parseFloat(document.getElementById('upGridRate').value);
@@ -477,6 +522,7 @@
                 if (!Number.isFinite(derived) || derived <= 0) return showError('無法依目前數值推算；請檢查資金、股價及網格數。');
                 autoInput.value = String(derived);
             }
+            if (!syncTarget('down')) return showError('目標股價必須大於 0 且低於目前股價。');
             const capital = parseFloat(document.getElementById('downCapital').value);
             const price = parseFloat(document.getElementById('downPrice').value);
             const gridRate = parseFloat(document.getElementById('downGridRate').value);
