@@ -184,6 +184,7 @@
         };
         let downAutoField = null;
         const targetSource = { up: 'rate', down: 'rate' };
+        const formatTarget = value => (Math.round((value + Number.EPSILON) * 100) / 100).toFixed(2);
 
         function syncTarget(mode) {
             const price = parseFloat(document.getElementById(mode + 'Price').value);
@@ -192,15 +193,23 @@
             if (!Number.isFinite(price) || price <= 0) return true;
             if (targetSource[mode] === 'price') {
                 if (targetInput.value === '' && document.activeElement === targetInput) return false;
-                const target = parseFloat(targetInput.value);
+                let target = parseFloat(targetInput.value);
+                if (Number.isFinite(target) && document.activeElement !== targetInput) {
+                    targetInput.value = formatTarget(target);
+                    target = parseFloat(targetInput.value);
+                }
                 if (!Number.isFinite(target) || (mode === 'up' ? target <= price : target <= 0 || target >= price)) return false;
                 const rate = (mode === 'up' ? target / price - 1 : 1 - target / price) * 100;
-                rateInput.value = String(rate);
+                rateInput.value = formatTarget(rate);
             } else {
-                const rate = parseFloat(rateInput.value);
+                let rate = parseFloat(rateInput.value);
+                if (Number.isFinite(rate) && document.activeElement !== rateInput) {
+                    rateInput.value = formatTarget(rate);
+                    rate = parseFloat(rateInput.value);
+                }
                 if (!Number.isFinite(rate) || rate <= 0 || (mode === 'down' && rate >= 100)) return true;
                 const target = price * (mode === 'up' ? 1 + rate / 100 : 1 - rate / 100);
-                targetInput.value = String(Number(target.toPrecision(12)));
+                targetInput.value = formatTarget(target);
             }
             return true;
         }
