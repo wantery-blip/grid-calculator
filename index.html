@@ -78,8 +78,8 @@
                 <p id="upAutoNote" class="hidden text-sm font-medium text-blue-800 bg-blue-50 border border-blue-100 rounded-lg p-3" aria-live="polite"></p>
             </div>
 
-            <div id="formDown" class="space-y-6 hidden">
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 bg-green-50/50 p-6 rounded-xl border border-green-100">
+            <div id="formDown" class="space-y-3 hidden">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-green-50/50 p-4 rounded-xl border border-green-100">
                     <div>
                         <label class="block text-sm font-semibold text-slate-700 mb-2">可投入資金 (元)</label>
                         <input type="number" id="downCapital" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-green-400 focus:outline-none text-lg" placeholder="例如：800000" value="800000" min="0">
@@ -96,7 +96,13 @@
                         <label class="block text-sm font-semibold text-slate-700 mb-2">最大總下跌百分比 (%)</label>
                         <input type="number" id="downMaxDrop" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-green-400 focus:outline-none text-lg" placeholder="例如：70" value="70" step="1" min="0" max="99.99">
                     </div>
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">每格買進張數 (張)</label>
+                        <input type="number" id="downGridLots" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-green-400 focus:outline-none text-lg" placeholder="例如：1" value="1" step="1" min="1">
+                    </div>
                 </div>
+                <p class="text-sm text-slate-600">五項可全部填寫；也可清空其中一項，離開欄位後自動推算。每格固定買進整張，預設 1 張（1,000 股）。</p>
+                <p id="downAutoNote" class="hidden text-sm font-medium text-blue-800 bg-blue-50 border border-blue-100 rounded-lg p-3" aria-live="polite"></p>
             </div>
 
             <div class="flex gap-4 mt-6">
@@ -158,6 +164,23 @@
             upGridLots: '現有資金可負擔的每格最多賣出張數'
         };
         let upAutoField = null;
+        const downInputIds = ['downCapital', 'downPrice', 'downGridRate', 'downMaxDrop', 'downGridLots'];
+        const downAutoDescriptions = {
+            downCapital: '完成買進計畫的最低所需資金',
+            downPrice: '現有資金可負擔的最高起始股價',
+            downGridRate: '依可負擔格數達到目標跌幅所需的每格跌幅',
+            downMaxDrop: '依可負擔格數計算的總跌幅（非股價預測）',
+            downGridLots: '現有資金可負擔的每格最多買進張數'
+        };
+        let downAutoField = null;
+
+        function setDownAutoField(id) {
+            downAutoField = id;
+            downInputIds.forEach(inputId => document.getElementById(inputId).classList.toggle('bg-blue-50', inputId === id));
+            const note = document.getElementById('downAutoNote');
+            note.classList.toggle('hidden', !id);
+            note.textContent = id ? `自動推算：${downAutoDescriptions[id]}。修改其他四項時會重新推算；直接編輯此欄可改回手動輸入。` : '';
+        }
 
         function setUpAutoField(id) {
             upAutoField = id;
@@ -176,11 +199,21 @@
                     if (input.value === '' && !upAutoField) setUpAutoField(input.id);
                     else if (upAutoField === input.id) setUpAutoField(null);
                 }
+                if (downInputIds.includes(input.id)) {
+                    if (input.value === '' && !downAutoField) setDownAutoField(input.id);
+                    else if (downAutoField === input.id) setDownAutoField(null);
+                }
                 calculate();
             });
             if (upInputIds.includes(input.id)) {
                 input.addEventListener('blur', () => {
                     if (input.value === '') setUpAutoField(input.id);
+                    calculate();
+                });
+            }
+            if (downInputIds.includes(input.id)) {
+                input.addEventListener('blur', () => {
+                    if (input.value === '') setDownAutoField(input.id);
                     calculate();
                 });
             }
@@ -210,6 +243,7 @@
         function clearInputs() {
             document.querySelectorAll('input').forEach(input => input.value = '');
             setUpAutoField(null);
+            setDownAutoField(null);
             document.getElementById('resultsSection').classList.add('hidden');
             document.getElementById('errorMessage').classList.add('hidden');
         }
@@ -378,63 +412,108 @@
             renderUpward(totalUnits, actualInvest, remainingCash, n, unitsPerGrid, actualTotalRate, cumAmountSold, rows, lastGridPrice);
         }
 
-        function calculateDown() {
+        function downGridCount(maxDrop, gridRate) {
+            return Math.max(1, Math.ceil(Math.log1p(-maxDrop / 100) / Math.log1p(-gridRate / 100) - 1e-10));
+        }
+
+        function downOneLotCost(price, gridRate, n) {
+            let cost = 0;
+            for (let i = 1; i <= n; i++) {
+                const cents = Math.round(price * Math.pow(1 - gridRate / 100, i) * 100);
+                if (cents < 1) return NaN;
+                cost += cents * 10;
+            }
+            return cost;
+        }
+
+        function deriveDownValue(missingId) {
             const capital = parseFloat(document.getElementById('downCapital').value);
             const price = parseFloat(document.getElementById('downPrice').value);
             const gridRate = parseFloat(document.getElementById('downGridRate').value);
             const maxDrop = parseFloat(document.getElementById('downMaxDrop').value);
+            const gridLots = parseFloat(document.getElementById('downGridLots').value);
+            if (missingId === 'downGridRate' || missingId === 'downMaxDrop') {
+                if (!isValidInput(capital, price, gridLots) || !Number.isInteger(gridLots)) return NaN;
+                // Use the starting lot price for a conservative affordable grid count.
+                const affordableGrids = Math.min(1000, Math.floor(capital / (gridLots * Math.round(price * 100) * 10)));
+                if (affordableGrids < 1) return NaN;
+                if (missingId === 'downGridRate') {
+                    if (!isValidInput(maxDrop) || maxDrop >= 100) return NaN;
+                    return -Math.expm1(Math.log1p(-maxDrop / 100) / affordableGrids) * 100;
+                }
+                if (!isValidInput(gridRate) || gridRate >= 100) return NaN;
+                return -Math.expm1(affordableGrids * Math.log1p(-gridRate / 100)) * 100;
+            }
+            if (!isValidInput(gridRate, maxDrop) || gridRate >= 100 || maxDrop >= 100) return NaN;
+            const n = downGridCount(maxDrop, gridRate);
+            if (!Number.isFinite(n) || n > 1000) return NaN;
+            if (missingId === 'downPrice') {
+                if (!isValidInput(capital, gridLots) || !Number.isInteger(gridLots)) return NaN;
+                const lastFactor = Math.pow(1 - gridRate / 100, n);
+                const firstValidCents = Math.ceil((0.5 - 1e-10) / lastFactor);
+                let low = firstValidCents - 1;
+                let high = Math.max(firstValidCents, Math.floor(capital / (gridLots * 10)));
+                while (low < high) {
+                    const mid = Math.ceil((low + high) / 2);
+                    const cost = downOneLotCost(mid / 100, gridRate, n);
+                    if (Number.isFinite(cost) && cost * gridLots <= capital) low = mid;
+                    else high = mid - 1;
+                }
+                return low / 100;
+            }
+            if (!isValidInput(price)) return NaN;
+            const cost = downOneLotCost(price, gridRate, n);
+            if (!Number.isFinite(cost)) return NaN;
+            if (missingId === 'downGridLots') return Math.floor(capital / cost);
+            if (missingId === 'downCapital' && isValidInput(gridLots) && Number.isInteger(gridLots)) return cost * gridLots;
+            return NaN;
+        }
 
-            if (!isValidInput(capital, price, gridRate, maxDrop) || maxDrop >= 100) return showError("輸入錯誤，下跌總百分比必須小於100。");
+        function calculateDown() {
+            if (downAutoField) {
+                const autoInput = document.getElementById(downAutoField);
+                if (document.activeElement === autoInput && autoInput.value === '') return;
+                const derived = deriveDownValue(downAutoField);
+                if (!Number.isFinite(derived) || derived <= 0) return showError('無法依目前數值推算；請檢查資金、股價及網格數。');
+                autoInput.value = String(derived);
+            }
+            const capital = parseFloat(document.getElementById('downCapital').value);
+            const price = parseFloat(document.getElementById('downPrice').value);
+            const gridRate = parseFloat(document.getElementById('downGridRate').value);
+            const maxDrop = parseFloat(document.getElementById('downMaxDrop').value);
+            const gridLots = parseFloat(document.getElementById('downGridLots').value);
+
+            if (!isValidInput(capital, price, gridRate, maxDrop, gridLots) || !Number.isInteger(gridLots) || gridRate >= 100 || maxDrop >= 100) return showError('請輸入大於 0 的有效數字；跌幅須小於 100%，每格買進張數必須是整數。');
 
             const initialCents = Math.round(price * 100);
+            if (initialCents < 1) return showError('股票每股價格至少須為 0.01 元。');
 
             // 1. Grid Calculation
             // n = ln(1 - Drop) / ln(1 - GridRate)
-            const n = Math.ceil(Math.log(1 - maxDrop / 100) / Math.log(1 - gridRate / 100));
+            const n = downGridCount(maxDrop, gridRate);
             if (n <= 0 || !isFinite(n) || n > 1000) return showError("網格參數設定異常或格數過多(>1000格)。");
 
             const actualTotalDrop = (1 - Math.pow(1 - gridRate / 100, n)) * 100;
 
-            // 2. Determine max affordable units per grid (X)
+            // 2. Reserve the same number of lots for every grid.
             let costOneLotEachGrid = 0;
-            let pricesCache = []; // Cache prices and lots data
-            
+            let pricesCache = [];
             for (let i = 1; i <= n; i++) {
                 const exactPrice = price * Math.pow(1 - gridRate / 100, i);
                 const gridCents = Math.round(exactPrice * 100);
+                if (gridCents < 1) return showError('網格價格低於 0.01 元，請調整參數。');
                 const gridUnitCost = gridCents * 10;
                 pricesCache.push({ 
                     grid: i, 
                     cents: gridCents, 
                     unitCost: gridUnitCost,
-                    baseLots: 0,
+                    baseLots: gridLots,
                     extraLots: 0
                 });
                 costOneLotEachGrid += gridUnitCost;
             }
 
-            // Calculate base fixed lots for every grid
-            const fixedLots = Math.floor(capital / costOneLotEachGrid);
-            let remainingCash = capital;
-
-            // Deduct cost of base lots
-            for (let i = 0; i < n; i++) {
-                pricesCache[i].baseLots = fixedLots;
-                remainingCash -= fixedLots * pricesCache[i].unitCost;
-            }
-
-            // 3. Allocate remaining cash prioritizing lowest prices (from grid n down to 1)
-            let allocatedExtra = true;
-            while (allocatedExtra) {
-                allocatedExtra = false;
-                for (let i = n - 1; i >= 0; i--) {
-                    if (remainingCash >= pricesCache[i].unitCost) {
-                        pricesCache[i].extraLots += 1;
-                        remainingCash -= pricesCache[i].unitCost;
-                        allocatedExtra = true;
-                    }
-                }
-            }
+            if (costOneLotEachGrid * gridLots > capital) return showError('可投入資金不足以在每格買進指定張數。');
 
             // 4. Generate Table Data & Handle Remainders dynamically
             let rows = [];
@@ -493,7 +572,7 @@
             // Extract last grid buy unit count for summary
             const lastGridActualLots = n > 0 ? rows[n].actualLots : 0;
 
-            renderDownward(capital, n, fixedLots, actualTotalDrop, rows, cumUnitsBought, cumAmountBought, currentCash, lowestPrice, lastGridActualLots);
+            renderDownward(capital, n, gridLots, actualTotalDrop, rows, cumUnitsBought, cumAmountBought, currentCash, lowestPrice, lastGridActualLots);
         }
 
         function isValidInput(...args) {
@@ -610,7 +689,7 @@
             card.innerHTML = `
                 <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
                     <div class="bg-green-100 border border-green-200 p-3 rounded-lg transition-colors hover:bg-green-200/50">
-                        <div class="text-green-800 text-xs font-semibold mb-1">基本每格買進 / 最後一格</div>
+                        <div class="text-green-800 text-xs font-semibold mb-1">每格買進 / 最後一格</div>
                         <div class="text-green-950 text-2xl font-bold">${formatMoney(fixedLots)} 張</div>
                         <div class="text-green-900 text-sm font-medium mt-1">尾格實際買：${formatMoney(lastGridActualLots)} 張</div>
                     </div>
@@ -642,8 +721,7 @@
                     <th scope="col" class="px-4 py-3">格數</th>
                     <th scope="col" class="px-4 py-3 text-right text-green-600">網格價格</th>
                     <th scope="col" class="px-4 py-3 text-right bg-slate-100">累積跌幅</th>
-                    <th scope="col" class="px-4 py-3 text-right">基本買進(張)</th>
-                    <th scope="col" class="px-4 py-3 text-right">額外買進(張)</th>
+                    <th scope="col" class="px-4 py-3 text-right">每格買進(張)</th>
                     <th scope="col" class="px-4 py-3 text-right text-blue-600 font-bold">本格實際買進(張)</th>
                     <th scope="col" class="px-4 py-3 text-right text-blue-600">本格投入金額</th>
                     <th scope="col" class="px-4 py-3 text-right">累積買進(張)</th>
@@ -666,7 +744,6 @@
                         <td class="px-4 py-3 text-right text-green-600 font-bold">${formatPrice(r.price)}</td>
                         <td class="px-4 py-3 text-right bg-slate-50/50">${r.grid === 0 ? '-' : formatPct(r.cumRate)}</td>
                         <td class="px-4 py-3 text-right">${r.baseLots === '-' ? '-' : formatMoney(r.baseLots)}</td>
-                        <td class="px-4 py-3 text-right">${r.extraLots === '-' ? '-' : formatMoney(r.extraLots)}</td>
                         <td class="px-4 py-3 text-right text-blue-600 font-bold">${r.actualLots === '-' ? '-' : formatMoney(r.actualLots)}</td>
                         <td class="px-4 py-3 text-right text-blue-600">${r.buyAmount === '-' ? '-' : formatMoney(r.buyAmount)}</td>
                         <td class="px-4 py-3 text-right">${formatMoney(r.cumUnitsBought)}</td>
